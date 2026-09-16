@@ -30,6 +30,49 @@ func (h *handlers) platforms(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"platforms": h.core.Platforms()})
 }
 
+// --- supervisor (lode) ---
+
+func (h *handlers) supervisor(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, h.core.SupervisorStatus())
+}
+
+// supervisorAction answers 202: lode acts about a second later, and an upgrade, rollback or
+// restart stops this process.
+func supervisorAction(w http.ResponseWriter, st model.SupervisorStatus, err error) {
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, st)
+}
+
+func (h *handlers) supervisorUpgrade(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Version string `json:"version"`
+	}
+	if r.ContentLength > 0 && !decodeJSON(w, r, &req) {
+		return
+	}
+	st, err := h.core.SupervisorUpgrade(req.Version)
+	supervisorAction(w, st, err)
+}
+
+func (h *handlers) supervisorRollback(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Version string `json:"version"`
+	}
+	if r.ContentLength > 0 && !decodeJSON(w, r, &req) {
+		return
+	}
+	st, err := h.core.SupervisorRollback(req.Version)
+	supervisorAction(w, st, err)
+}
+
+func (h *handlers) supervisorRestart(w http.ResponseWriter, _ *http.Request) {
+	st, err := h.core.SupervisorRestart()
+	supervisorAction(w, st, err)
+}
+
 // --- accounts ---
 
 func (h *handlers) listAccounts(w http.ResponseWriter, r *http.Request) {

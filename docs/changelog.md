@@ -86,6 +86,37 @@ Task `20261003-1646-ci-workflow`: `.github/workflows/ci.yml` runs on push to `ma
 - Jobs: web UI gate; Go gate (gofmt, vet, golangci-lint v2.14.0, tests with coverage, build, tidy check, `tgbridge` line); Docker `test` stage with a layer cache, the only check of the `signal` tag. Actions are pinned to commit SHAs
 - Server tests waited on a background contact sync by luck and failed about one run in eight; `env.connected` now waits for the synced contact (60 consecutive runs pass)
 
+## 2026-09-16 05:50 [progress]
+
+Task `20260915-0434-lode-supervisor-api` (plan of the same id): upgrade, roll back and restart the bridge through lode from the API.
+
+- `internal/lode`: lode's Go SDK v0.3.2 copied verbatim (MIT, `//go:build unix`) plus a stub that keeps non-Unix builds working; it wraps lode's `state.json` contract (read status, request `target` / `restart_nonce`, report `ready`)
+- API (`api.md` §4.14): `GET /v1/supervisor` (supervised, running version, lode status, current / last_good / available, target, channel, last check and error, history), `POST /v1/supervisor/{upgrade,rollback,restart}` answering 202; outside lode the status says `supervised: false` and the requests are `422 unsupported`, a rollback without a known-good version is `409`
+- Events: `supervisor.updated` carries the same status — emitted whenever lode's state changes (2 s poll) and always right after a request, since lode stops the process a second later
+- Readiness: the bridge reports ready to lode once the listener is up, and `docs/chat-bridge.lode.toml` switches to `readiness = "state"` (`ready_timeout = 30`), so a version that never serves is rolled back
+- Web UI: System page card "版本与升级" with the running version, lode status, available version, history and confirm dialogs for 升级 / 回滚 / 重启, hidden when not supervised
+- Verified: Go gate, tgbridge gate, a Windows cross-build, web lint / typecheck / 43 tests / build; under a real lode the status is correct, readiness is recorded, and `POST /v1/supervisor/restart` makes lode relaunch the bridge (new pid, service back, event logged)
+
+## 2026-09-15 04:35 [progress]
+
+Task `20260915-0409-unified-data-dir` (plan of the same id): one root directory for config, data, logs and temp files, modelled on bkd.
+
+- Root: `-root`, else `CHATBRIDGE_ROOT_DIR`, else `LODE_DIR` (running under lode), else the working directory. The default config file is `<root>/chat-bridge.yaml`; `storage.data_dir` defaults to `data` and is relative to the root unless absolute
+- Layout: `data/db/chatbridge.db`, `data/media/`, `data/accounts/<id>/`, `data/logs/chat-bridge.log`, `data/tmp/`; the process `TMPDIR` points at `data/tmp`, so media writes in progress and the bridgev2 connector's temp files stay inside the data dir
+- Logging (`internal/logging`): JSON lines on stdout and in `log.file` (default `logs/chat-bridge.log` under the data dir, `off` = stdout only), rotated by `log.max_size_mb` (20) and kept gzip-compressed up to `log.max_files` (5) with lumberjack v2.2.1; the file is written first so a broken stdout does not lose lines; the connector's zerolog now goes through the same logger instead of stderr
+- Deployment: the lode config needs no `[env]`; the container uses `CHATBRIDGE_ROOT_DIR=/srv/chat-bridge` with a volume there, compose mounts `./chat-bridge`
+- Docs: `api.md` §2.2 (root, `log.*`, layout), `storage.md` §1 and §6, README, AGENTS, `.env.example`, `chat-bridge.example.yaml`, adapter-protocol example
+- Verified: Go gate and the `tgbridge` gate; a direct run with `-root`; a lode run with the shipped config, stopped by SIGTERM to lode with the shutdown logged to the file
+
+## 2026-09-15 03:50 [progress]
+
+Task `20260915-0344-lode-release`: releases lode can install and update.
+
+- `docs/chat-bridge.lode.toml` (served from the repository like bkd's): GitHub source `gimhq/chat-bridge`, per-host asset, `run = "./chat-bridge"`, absolute `CHATBRIDGE_CONFIG` / `CHATBRIDGE_STORAGE_DATA_DIR` under the install root so config and data survive version switches, readiness `none` with a 15 s health grace, `stop_timeout` 30, signature verification off until releases are signed
+- Release workflow: flat archives named `chat-bridge-<os>-<x64|arm64>.tar.gz` (`.zip` for Windows) instead of versioned names with a nested directory; `.sig` sidecars from `lode-cli sign` when the `LODE_SIGNING_KEY` secret is set; the release is created as a draft and published only after its assets are uploaded; install instructions in the release notes
+- README release section describes the asset names and running under lode
+- Verified: actionlint; the linux x64 archive packaged as in the workflow, installed with `lode-cli seed` and run by lode with the shipped config: `/v1/status` reports the build version, `/ui/` serves, data lands in the install root, the version is committed as last good after the health grace, and lode stops it on SIGTERM
+
 ## 2026-09-14 02:45 [progress]
 
 Task `20260914-0206-contact-detail` (plan of the same id): a detail page for every contact.

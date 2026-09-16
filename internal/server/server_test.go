@@ -39,7 +39,7 @@ func newEnv(t *testing.T, opts ...func(*core.Options)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blobs, _ := media.Open(filepath.Join(dir, "media"))
+	blobs, _ := media.Open(filepath.Join(dir, "media"), filepath.Join(dir, "tmp"))
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	o := core.Options{Store: st, Blobs: blobs, DataDir: dir, Logger: log}
 	for _, f := range opts {

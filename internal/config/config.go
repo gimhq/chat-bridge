@@ -31,6 +31,7 @@ type Config struct {
 		PublicURL string `koanf:"public_url" validate:"omitempty,url"`
 	} `koanf:"server"`
 	Storage struct {
+		// DataDir is relative to the root directory unless absolute.
 		DataDir string `koanf:"data_dir" validate:"required"`
 	} `koanf:"storage"`
 	Media struct {
@@ -45,6 +46,11 @@ type Config struct {
 	} `koanf:"events"`
 	Log struct {
 		Level string `koanf:"level" validate:"oneof=debug info warn error"`
+		// File is relative to the data directory unless absolute; "off" keeps logs on stdout only.
+		// After Load it is absolute, or empty when off.
+		File      string `koanf:"file"`
+		MaxSizeMB int    `koanf:"max_size_mb" validate:"min=1,max=1024"`
+		MaxFiles  int    `koanf:"max_files" validate:"min=1,max=100"`
 	} `koanf:"log"`
 	Persons struct {
 		// AutoLinkByPhone joins contacts that share a phone on different accounts into one person.
@@ -61,6 +67,8 @@ type Config struct {
 		} `koanf:"telegram"`
 	} `koanf:"adapters"`
 
+	// RootDir is the absolute root directory: the default home of chat-bridge.yaml and data/.
+	RootDir string `koanf:"-"`
 	// Source is the absolute path of the file that was loaded ("" when none).
 	Source string `koanf:"-"`
 }
@@ -68,30 +76,41 @@ type Config struct {
 const (
 	envPrefix   = "CHATBRIDGE_"
 	envConfig   = "CHATBRIDGE_CONFIG"
+	envRoot     = "CHATBRIDGE_ROOT_DIR"
+	envLodeDir  = "LODE_DIR"
 	defaultFile = "chat-bridge.yaml"
+	logOff      = "off"
 )
 
 var defaults = map[string]any{
 	"server.addr":                ":8080",
-	"storage.data_dir":           "./data",
+	"storage.data_dir":           "data",
 	"media.auto_download":        []string{"image", "voice", "sticker"},
 	"media.auto_download_max_mb": 16,
 	"media.max_upload_mb":        64,
 	"events.retention_days":      7,
 	"events.press_timeout_s":     10,
 	"log.level":                  "info",
+	"log.file":                   "logs/chat-bridge.log",
+	"log.max_size_mb":            20,
+	"log.max_files":              5,
 	"persons.auto_link_by_phone": true,
 }
 
-// Load resolves the config file (explicit path → $CHATBRIDGE_CONFIG → ./chat-bridge.yaml if it
+// Load resolves the root directory (root → $CHATBRIDGE_ROOT_DIR → $LODE_DIR → working
+// directory) and the config file (path → $CHATBRIDGE_CONFIG → <root>/chat-bridge.yaml if it
 // exists), overlays the environment, validates, and returns the result.
-func Load(path string) (Config, error) {
+func Load(path, root string) (Config, error) {
+	root, err := resolveRoot(root)
+	if err != nil {
+		return Config{}, err
+	}
 	k := koanf.New(".")
 	if err := k.Load(confmap.Provider(defaults, "."), nil); err != nil {
 		return Config{}, fmt.Errorf("load defaults: %w", err)
 	}
 
-	source, err := resolveFile(path)
+	source, err := resolveFile(path, root)
 	if err != nil {
 		return Config{}, err
 	}
@@ -104,7 +123,7 @@ func Load(path string) (Config, error) {
 	envProvider := env.Provider(".", env.Opt{
 		Prefix: envPrefix,
 		TransformFunc: func(key, value string) (string, any) {
-			if value == "" || key == envConfig {
+			if value == "" || key == envConfig || key == envRoot {
 				return "", nil // empty variables are treated as unset
 			}
 			mapped := envKey(strings.TrimPrefix(key, envPrefix))
@@ -122,12 +141,21 @@ func Load(path string) (Config, error) {
 	if err := k.Unmarshal("", &cfg); err != nil {
 		return Config{}, fmt.Errorf("unmarshal config: %w", err)
 	}
-	cfg.Source = source
+	cfg.RootDir, cfg.Source = root, source
 	if err := finish(&cfg); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
 }
+
+// DBPath is the bridge database.
+func (c Config) DBPath() string { return filepath.Join(c.Storage.DataDir, "db", "chatbridge.db") }
+
+// MediaDir holds content-addressed attachment bytes.
+func (c Config) MediaDir() string { return filepath.Join(c.Storage.DataDir, "media") }
+
+// TempDir holds files being written: media before they are moved into place, adapter downloads.
+func (c Config) TempDir() string { return filepath.Join(c.Storage.DataDir, "tmp") }
 
 // envKey maps SERVER_TOKEN_FILE → server.token_file: the first token is the section, the rest
 // stays underscored. Under `adapters` the second token is the platform:
@@ -156,14 +184,31 @@ func splitList(v string) []string {
 	return out
 }
 
-func resolveFile(path string) (string, error) {
+func resolveRoot(root string) (string, error) {
+	for _, candidate := range []string{root, os.Getenv(envRoot), os.Getenv(envLodeDir)} {
+		if candidate != "" {
+			root = candidate
+			break
+		}
+	}
+	if root == "" {
+		root = "."
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("root dir: %w", err)
+	}
+	return abs, nil
+}
+
+func resolveFile(path, root string) (string, error) {
 	explicit := path != ""
 	if path == "" {
 		path = os.Getenv(envConfig)
 		explicit = path != ""
 	}
 	if path == "" {
-		path = defaultFile
+		path = filepath.Join(root, defaultFile)
 	}
 	if _, err := os.Stat(path); err != nil { //nolint:gosec // G703: the operator chooses the config path
 		if explicit || !errors.Is(err, os.ErrNotExist) {
@@ -174,7 +219,7 @@ func resolveFile(path string) (string, error) {
 	return filepath.Abs(path)
 }
 
-// finish applies token_file, makes data_dir absolute, and validates.
+// finish applies token_file, anchors data_dir on the root and log.file on data_dir, and validates.
 func finish(cfg *Config) error {
 	if cfg.Server.TokenFile != "" {
 		b, err := os.ReadFile(cfg.Server.TokenFile)
@@ -192,13 +237,21 @@ func finish(cfg *Config) error {
 	if cfg.Server.AdapterToken == cfg.Server.Token {
 		return errors.New("invalid config: server.adapter_token must differ from server.token")
 	}
-	abs, err := filepath.Abs(cfg.Storage.DataDir)
-	if err != nil {
-		return fmt.Errorf("storage.data_dir: %w", err)
+	cfg.Storage.DataDir = anchor(cfg.RootDir, cfg.Storage.DataDir)
+	if cfg.Log.File == logOff {
+		cfg.Log.File = ""
+	} else if cfg.Log.File != "" {
+		cfg.Log.File = anchor(cfg.Storage.DataDir, cfg.Log.File)
 	}
-	cfg.Storage.DataDir = abs
 	if err := validator.New().Struct(cfg); err != nil {
 		return fmt.Errorf("invalid config: %w", err)
 	}
 	return nil
+}
+
+func anchor(base, p string) string {
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p)
+	}
+	return filepath.Join(base, p)
 }

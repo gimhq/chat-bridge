@@ -14,6 +14,7 @@ import { Spinner } from '@/shared/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/components/ui/table'
 import { formatTime, formatUptime } from '@/shared/lib/format'
 import { errorMessage } from '@/shared/lib/http'
+import { SupervisorCard } from './supervisor-card'
 import { TokensCard } from './tokens-card'
 
 export function SystemPage() {
@@ -46,6 +47,7 @@ export function SystemPage() {
             </CardContent>
           )}
         </Card>
+        <SupervisorCard />
         <Card>
           <CardHeader>
             <CardTitle>平台</CardTitle>

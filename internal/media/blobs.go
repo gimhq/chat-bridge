@@ -15,19 +15,23 @@ import (
 // Blobs is a directory of files named by hash: <root>/<aa>/<sha256>.
 type Blobs struct {
 	root string
+	tmp  string
 }
 
-// Open prepares the directory.
-func Open(root string) (*Blobs, error) {
-	if err := os.MkdirAll(filepath.Join(root, "tmp"), 0o750); err != nil {
-		return nil, fmt.Errorf("media dir: %w", err)
+// Open prepares the blob directory and the directory for writes in progress, which must be on
+// the same filesystem.
+func Open(root, tmp string) (*Blobs, error) {
+	for _, dir := range []string{root, tmp} {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			return nil, fmt.Errorf("media dir: %w", err)
+		}
 	}
-	return &Blobs{root: root}, nil
+	return &Blobs{root: root, tmp: tmp}, nil
 }
 
 // Put streams r to a temp file, hashes it, and moves it into place. Existing hashes are reused.
 func (b *Blobs) Put(r io.Reader) (sha string, size int64, err error) {
-	tmp := filepath.Join(b.root, "tmp", uuid.NewString())
+	tmp := filepath.Join(b.tmp, uuid.NewString())
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // path is generated
 	if err != nil {
 		return "", 0, fmt.Errorf("temp file: %w", err)

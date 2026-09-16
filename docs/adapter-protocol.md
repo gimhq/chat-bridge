@@ -90,7 +90,7 @@ Core replies with the accounts this adapter must serve:
 {"jsonrpc": "2.0", "id": 1, "result": {
   "core_version": "0.4.0",
   "accounts": [
-    {"id": "tg-main", "config": {"api_id": 12345, "api_hash": "…", "device_name": "bridge"}, "data_dir": "/data/accounts/tg-main", "status": "unpaired"}
+    {"id": "tg-main", "config": {"api_id": 12345, "api_hash": "…", "device_name": "bridge"}, "data_dir": "/srv/chat-bridge/data/accounts/tg-main", "status": "unpaired"}
   ],
   "media": {"put_url": "http://core:8080/adapter/v1/media", "get_url": "http://core:8080/adapter/v1/media/{id}"}
 }}

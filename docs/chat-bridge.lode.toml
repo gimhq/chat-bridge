@@ -1,0 +1,25 @@
+# chat-bridge under lode (https://github.com/dotns/lode)
+
+[global]
+app = "chat-bridge"
+dir = "/opt/chat-bridge"
+
+[update]
+github  = "gimhq/chat-bridge"
+asset   = "chat-bridge-linux-x64.tar.gz"   # or chat-bridge-linux-arm64 / -darwin-x64 / -darwin-arm64 .tar.gz
+channel = "stable"
+policy  = "check"                          # off | check | auto
+
+[trust]
+require_signature = "off"
+
+[command]
+run  = "./chat-bridge"
+exec = "./chat-bridge"
+
+[supervise]
+readiness     = "state"   # chat-bridge reports ready once it serves
+ready_timeout = 30
+health_grace  = 15
+stop_timeout  = 30
+restart       = "on-failure"

@@ -45,7 +45,7 @@ func newEnv(t *testing.T) (*core.Core, *httptest.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blobs, _ := media.Open(filepath.Join(dir, "media"))
+	blobs, _ := media.Open(filepath.Join(dir, "media"), filepath.Join(dir, "tmp"))
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	c := core.New(core.Options{Store: st, Blobs: blobs, DataDir: dir, Logger: log, Media: core.MediaPolicy{AutoDownload: []string{model.ContentImage}, MaxBytes: 1 << 20}})
 	if err := c.Start(context.Background()); err != nil {

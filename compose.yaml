@@ -7,8 +7,5 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
-      - ./data:/data
-      # Optional file config; environment variables from .env still override it.
-      # - ./chat-bridge.yaml:/etc/chat-bridge/chat-bridge.yaml:ro
-    # environment:
-    #   CHATBRIDGE_CONFIG: /etc/chat-bridge/chat-bridge.yaml
+      # Root: chat-bridge.yaml (optional, .env still overrides it) and data/ (db, media, accounts, logs).
+      - ./chat-bridge:/srv/chat-bridge

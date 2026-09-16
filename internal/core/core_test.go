@@ -32,11 +32,11 @@ func newCore(t *testing.T) (*Core, *fake.Adapter) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blobs, err := media.Open(filepath.Join(dir, "media"))
+	blobs, err := media.Open(filepath.Join(dir, "media"), filepath.Join(dir, "tmp"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := New(Options{Store: st, Blobs: blobs, DataDir: dir, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	c := New(Options{Store: st, Blobs: blobs, DataDir: dir, Version: "v-test", Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Media: MediaPolicy{AutoDownload: []string{model.ContentImage}, MaxBytes: 1 << 20}})
 	f := fake.New()
 	c.Register(f)
@@ -838,7 +838,7 @@ func TestPersonsAutoLinkAndViews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blobs, _ := media.Open(filepath.Join(dir, "media"))
+	blobs, _ := media.Open(filepath.Join(dir, "media"), filepath.Join(dir, "tmp"))
 	c := New(Options{Store: st, Blobs: blobs, DataDir: dir, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), AutoLinkByPhone: true})
 	f := fake.New()
 	c.Register(f)

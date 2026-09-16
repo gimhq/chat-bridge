@@ -12,16 +12,19 @@ network can be added the same way), and any other language can add one over WebS
 
 ```bash
 cp .env.example .env            # set CHATBRIDGE_SERVER_TOKEN (at least 16 characters)
-docker compose up -d --build    # API on http://127.0.0.1:8080, data in ./data
+docker compose up -d --build    # API on http://127.0.0.1:8080, config, data and logs in ./chat-bridge
 ```
 
-Configuration can also come from a file: copy `chat-bridge.example.yaml` to `chat-bridge.yaml`.
-Environment variables (`CHATBRIDGE_<SECTION>_<KEY>`) override the file.
+Configuration can also come from a file: copy `chat-bridge.example.yaml` to `chat-bridge.yaml` in the
+root directory. Environment variables (`CHATBRIDGE_<SECTION>_<KEY>`) override the file. The root
+directory (`-root`, `CHATBRIDGE_ROOT_DIR`, `LODE_DIR` under lode, else the working directory) holds
+`chat-bridge.yaml` and `data/` with the database (`db/`), media, adapter sessions (`accounts/`),
+rotated logs (`logs/`) and temp files (`tmp/`).
 
 Run locally without Docker:
 
 ```bash
-go run -tags goolm ./cmd/chat-bridge -config chat-bridge.yaml
+go run -tags goolm ./cmd/chat-bridge -root .   # reads ./chat-bridge.yaml, writes ./data
 ```
 
 `-tags goolm` selects the pure-Go olm implementation for Matrix end-to-end encryption (the
@@ -43,9 +46,17 @@ binary. With both instances registered, `POST /accounts` for `telegram` must nam
 existing accounts stay on the instance they are bound to.
 
 Prebuilt binaries for Linux, macOS and Windows (amd64, arm64) are attached to each
-[GitHub release](https://github.com/gimhq/chat-bridge/releases). They are pure Go with the web UI
+[GitHub release](https://github.com/gimhq/chat-bridge/releases) as `chat-bridge-<os>-<x64|arm64>.tar.gz`
+(`.zip` for Windows), flat archives without a version in the name. They are pure Go with the web UI
 embedded and without Signal or the bridgev2 Telegram instance; use the container image for those. Pushing a `v*` tag runs
-`.github/workflows/release.yml`, which runs the gates, builds the archives and publishes the release.
+`.github/workflows/release.yml`, which runs the gates, builds the archives and publishes the release
+(signed for lode when the `LODE_SIGNING_KEY` secret is set).
+
+On Linux and macOS, [lode](https://github.com/dotns/lode) can install, supervise and update the
+release binary: copy [`docs/chat-bridge.lode.toml`](docs/chat-bridge.lode.toml) to the install root,
+set `asset` for the host, create `chat-bridge.yaml` there with at least `server.token`, and run
+`lode --dir /opt/chat-bridge`; lode's directory is chat-bridge's root. Upgrade, roll back and
+restart are then available from the API and the System page (`api.md` §4.11).
 
 First account, WhatsApp via QR:
 

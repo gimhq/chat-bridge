@@ -1,7 +1,6 @@
 name: Release
 
-# A `v*` tag builds the binaries and publishes a GitHub release; a manual run builds the same
-# archives as workflow artifacts without releasing.
+# Asset names carry no version: lode installs updates by exact filename (docs/chat-bridge.lode.toml).
 on:
   push:
     tags: ['v*']
@@ -9,6 +8,10 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # lode-cli signs the archives when the LODE_SIGNING_KEY secret is set.
+  LODE_VERSION: v0.3.2
 
 jobs:
   web:
@@ -53,12 +56,12 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - { goos: linux, goarch: amd64 }
-          - { goos: linux, goarch: arm64 }
-          - { goos: darwin, goarch: amd64 }
-          - { goos: darwin, goarch: arm64 }
-          - { goos: windows, goarch: amd64 }
-          - { goos: windows, goarch: arm64 }
+          - { goos: linux, goarch: amd64, arch: x64 }
+          - { goos: linux, goarch: arm64, arch: arm64 }
+          - { goos: darwin, goarch: amd64, arch: x64 }
+          - { goos: darwin, goarch: arm64, arch: arm64 }
+          - { goos: windows, goarch: amd64, arch: x64 }
+          - { goos: windows, goarch: arm64, arch: arm64 }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -68,23 +71,21 @@ jobs:
         with:
           name: webui-dist
           path: internal/webui/dist
-      # Pure Go (`goolm`, no cgo) so every target cross-compiles; Signal needs cgo + libsignal and
-      # ships in the container image only.
       - name: Build
         env:
           CGO_ENABLED: '0'
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
+          ARCH: ${{ matrix.arch }}
         run: |
+          set -euo pipefail
           if [ "$GITHUB_REF_TYPE" = tag ]; then version=$GITHUB_REF_NAME; else version=dev-${GITHUB_SHA::7}; fi
-          name=chat-bridge_${version}_${GOOS}_${GOARCH}
+          name=chat-bridge-${GOOS}-${ARCH}
           ext=; [ "$GOOS" = windows ] && ext=.exe
-          mkdir -p "dist/$name"
-          go build -tags goolm -trimpath -ldflags="-s -w -X main.version=$version" -o "dist/$name/chat-bridge$ext" ./cmd/chat-bridge
-          cp LICENSE README.md chat-bridge.example.yaml "dist/$name/"
-          cd dist
-          if [ "$GOOS" = windows ]; then zip -qr "$name.zip" "$name"; else tar -czf "$name.tar.gz" "$name"; fi
-          rm -rf "$name"
+          mkdir -p pkg dist
+          go build -tags goolm -trimpath -ldflags="-s -w -X main.version=$version" -o "pkg/chat-bridge$ext" ./cmd/chat-bridge
+          cp LICENSE README.md chat-bridge.example.yaml pkg/
+          if [ "$GOOS" = windows ]; then (cd pkg && zip -q "../dist/$name.zip" ./*); else tar -czf "dist/$name.tar.gz" -C pkg .; fi
       - uses: actions/upload-artifact@v7
         with:
           name: binary-${{ matrix.goos }}-${{ matrix.goarch }}
@@ -97,17 +98,87 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # Optional: without it the archives are published unsigned.
+      LODE_SIGNING_KEY: ${{ secrets.LODE_SIGNING_KEY }}
     steps:
       - uses: actions/download-artifact@v8
         with:
           pattern: binary-*
           path: dist
           merge-multiple: true
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Checksums
         run: |
+          set -euo pipefail
           cd dist
-          sha256sum -- * > checksums.txt
+          sha256sum -- * > ../checksums.txt
+          mv ../checksums.txt .
+          sha256sum -c checksums.txt
+      # Draft until the assets are attached, so lode never resolves a release without them.
+      - name: Create draft release
+        run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft
+            exit 0
+          fi
           prerelease=; case "$GITHUB_REF_NAME" in *-*) prerelease=--prerelease ;; esac
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes $prerelease ./*
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$GITHUB_REF_NAME" \
+            --generate-notes $prerelease --notes-file - <<'NOTES'
+          ### Install with lode
+
+          [lode](https://github.com/dotns/lode) downloads, verifies, starts and updates chat-bridge (Linux and macOS).
+
+          ```bash
+          curl -fsSL https://github.com/dotns/lode/releases/latest/download/lode-linux-x64.tar.gz \
+            | sudo tar -xz -C /usr/local/bin lode lode-cli
+          sudo mkdir -p /opt/chat-bridge && sudo chown "$(id -un)" /opt/chat-bridge
+          curl -fsSL https://raw.githubusercontent.com/gimhq/chat-bridge/main/docs/chat-bridge.lode.toml \
+            -o /opt/chat-bridge/lode.toml
+          # set `asset` for this host, create /opt/chat-bridge/chat-bridge.yaml (server.token), then:
+          lode --dir /opt/chat-bridge
+          ```
+
+          | Asset | Platform |
+          |---|---|
+          | `chat-bridge-linux-x64.tar.gz` | Linux amd64 |
+          | `chat-bridge-linux-arm64.tar.gz` | Linux arm64 |
+          | `chat-bridge-darwin-x64.tar.gz` | macOS amd64 |
+          | `chat-bridge-darwin-arm64.tar.gz` | macOS arm64 |
+          | `chat-bridge-windows-x64.zip` | Windows amd64 (manual install) |
+          | `chat-bridge-windows-arm64.zip` | Windows arm64 (manual install) |
+          | `checksums.txt` | sha256 of every archive |
+
+          The asset names carry no version so lode can follow them from release to release; set the
+          one for your host as `[update].asset`. Binaries are pure Go with the web UI embedded; Signal
+          and the bridgev2 Telegram instance need the container image.
+
+          ---
+          NOTES
+      - name: Sign and upload assets
+        run: |
+          set -euo pipefail
+          version=${GITHUB_REF_NAME#v}
+          if [ -n "${LODE_SIGNING_KEY:-}" ]; then
+            curl -fsSL "https://github.com/dotns/lode/releases/download/${LODE_VERSION}/lode-linux-x64.tar.gz" | tar -xz lode lode-cli
+          fi
+          for f in dist/chat-bridge-*; do
+            if [ -n "${LODE_SIGNING_KEY:-}" ]; then
+              ./lode-cli sign "$f" --version "$version" --key-env LODE_SIGNING_KEY | awk '/^sig:/ {print $2}' > "$f.sig"
+              if [ ! -s "$f.sig" ]; then
+                echo "could not sign $f"
+                exit 1
+              fi
+              gh release upload "$GITHUB_REF_NAME" "$f" "$f.sig" --repo "$GITHUB_REPOSITORY" --clobber
+            else
+              gh release upload "$GITHUB_REF_NAME" "$f" --repo "$GITHUB_REPOSITORY" --clobber
+              echo "::warning::LODE_SIGNING_KEY is not set; $(basename "$f") was uploaded unsigned"
+            fi
+          done
+          gh release upload "$GITHUB_REF_NAME" dist/checksums.txt --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Publish release
+        run: |
+          set -euo pipefail
+          latest=--latest; case "$GITHUB_REF_NAME" in *-*) latest= ;; esac
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false $latest

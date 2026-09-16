@@ -58,8 +58,10 @@ Design rules:
 ### 2.2 Configuration (reference implementation)
 
 Three layers, later wins: built-in defaults → one optional YAML file → `CHATBRIDGE_*` environment
-variables. The file is chosen by `-config <path>`, else `$CHATBRIDGE_CONFIG`, else
-`./chat-bridge.yaml` when it exists (see `chat-bridge.example.yaml`). Every key `section.key`
+variables. Everything lives under one root directory: `-root <dir>`, else `$CHATBRIDGE_ROOT_DIR`,
+else `$LODE_DIR` (running under lode), else the working directory. The file is chosen by
+`-config <path>`, else `$CHATBRIDGE_CONFIG`, else `<root>/chat-bridge.yaml` when it exists (see
+`chat-bridge.example.yaml`). Every key `section.key`
 maps to `CHATBRIDGE_<SECTION>_<KEY>`; list values are comma separated in the environment.
 
 | Key | Env | Default | Notes |
@@ -69,25 +71,32 @@ maps to `CHATBRIDGE_<SECTION>_<KEY>`; list values are comma separated in the env
 | `server.token_file` | `CHATBRIDGE_SERVER_TOKEN_FILE` | — | read the token from a file instead (trailing whitespace trimmed) |
 | `server.adapter_token` | `CHATBRIDGE_SERVER_ADAPTER_TOKEN` | — | enables `/adapter/v1` for out-of-process adapters (`adapter-protocol.md`); at least 16 characters, must differ from `server.token` |
 | `server.public_url` | `CHATBRIDGE_SERVER_PUBLIC_URL` | — | externally reachable base URL, used in media URLs given to remote adapters |
-| `storage.data_dir` | `CHATBRIDGE_STORAGE_DATA_DIR` | `./data` | made absolute against the working directory; created on start |
+| `storage.data_dir` | `CHATBRIDGE_STORAGE_DATA_DIR` | `data` | relative to the root directory unless absolute; created on start |
 | `media.auto_download` | `CHATBRIDGE_MEDIA_AUTO_DOWNLOAD` | `image,voice,sticker` | content types fetched eagerly; others stay `remote` |
 | `media.auto_download_max_mb` | `CHATBRIDGE_MEDIA_AUTO_DOWNLOAD_MAX_MB` | `16` | larger attachments stay `remote` |
 | `media.max_upload_mb` | `CHATBRIDGE_MEDIA_MAX_UPLOAD_MB` | `64` | cap for `POST /accounts/{a}/media` |
 | `events.retention_days` | `CHATBRIDGE_EVENTS_RETENTION_DAYS` | `7` | event log retention |
 | `events.press_timeout_s` | `CHATBRIDGE_EVENTS_PRESS_TIMEOUT_S` | `10` | seconds a button press waits for an answer before the bridge answers it with no text (1–60, §4.13) |
 | `log.level` | `CHATBRIDGE_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `log.file` | `CHATBRIDGE_LOG_FILE` | `logs/chat-bridge.log` | JSON log lines, also on stdout; relative to `storage.data_dir` unless absolute; `off` = stdout only |
+| `log.max_size_mb` | `CHATBRIDGE_LOG_MAX_SIZE_MB` | `20` | rotate the log file at this size |
+| `log.max_files` | `CHATBRIDGE_LOG_MAX_FILES` | `5` | rotated files kept, gzip-compressed |
 | `persons.auto_link_by_phone` | `CHATBRIDGE_PERSONS_AUTO_LINK_BY_PHONE` | `true` | join contacts on different accounts that share a phone into one Person (§3.8) |
 | `adapters.telegram.api_id` | `CHATBRIDGE_ADAPTERS_TELEGRAM_API_ID` | — | Telegram application id (my.telegram.org), set once for the server and inherited by every Telegram account |
 | `adapters.telegram.api_hash` | `CHATBRIDGE_ADAPTERS_TELEGRAM_API_HASH` | — | Telegram application hash (secret); an account's own `config` may override both, which is only needed for a different application |
 | `adapters.telegram.bridgev2` | `CHATBRIDGE_ADAPTERS_TELEGRAM_BRIDGEV2` | `false` | also register mautrix-telegram's bridgev2 connector as Telegram instance `bridgev2` next to the gotd adapter (`local`); builds with `-tags tgbridge` only. While both are registered, `POST /accounts` for `telegram` must name `adapter` |
 
-Data directory layout (`storage.md` §1):
+Directory layout (`storage.md` §1):
 
 ```
-<data_dir>/
-  chatbridge.db           # accounts, chats, contacts, messages, events, media index
-  media/<aa>/<sha256>     # attachment bytes, content-addressed
-  accounts/<account_id>/  # adapter-private session state (whatsmeow.db, Telegram session.json, Matrix session.json)
+<root>/
+  chat-bridge.yaml          # optional config file
+  data/                     # storage.data_dir
+    db/chatbridge.db        # accounts, chats, contacts, messages, events, media index
+    media/<aa>/<sha256>     # attachment bytes, content-addressed
+    accounts/<account_id>/  # adapter-private session state (whatsmeow.db, Telegram session.json, Matrix session.json)
+    logs/chat-bridge.log    # log file, rotated to chat-bridge-<time>.log.gz
+    tmp/                    # files being written (media, adapter downloads)
 ```
 
 Per-account platform settings (`api_id`, `homeserver`, …) are not in this file: they are passed
@@ -745,6 +754,42 @@ answer, which stops the progress indicator in the user's client and can show the
 A press on a message the bridge does not know (sent before the account was added) still produces
 the event, with the ids as the platform reports them. Presses are not stored as messages.
 
+### 4.14 Supervisor (lode)
+
+When the bridge runs under [lode](https://github.com/dotns/lode) (`LODE_DIR` is set) these routes
+drive the supervisor: it downloads, verifies and installs a release, then restarts the bridge.
+Outside lode `GET` answers `supervised: false` and the rest is `422 unsupported`.
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| GET | `/v1/supervisor` | | SupervisorStatus |
+| POST | `/v1/supervisor/upgrade` | `{version?}` — default `latest` | 202 SupervisorStatus |
+| POST | `/v1/supervisor/rollback` | `{version?}` — default the last version lode recorded as good | 202 SupervisorStatus, `409` when there is none |
+| POST | `/v1/supervisor/restart` | | 202 SupervisorStatus |
+
+```json
+{
+  "supervised": true,
+  "version": "v0.1.1",            // the running binary
+  "status": "running",            // starting|running|held|updating|rolling-back|stopping|stopped|error
+  "current": "0.1.1",
+  "last_good": "0.1.0",
+  "available": "0.1.2",
+  "has_update": true,
+  "target": null,                 // set while a request is pending
+  "channel": "stable",
+  "hold": false,
+  "last_check": "2026-09-16T00:00:00Z",
+  "last_error": null,
+  "history": [{"version": "0.1.1", "at": "2026-09-15T00:00:00Z", "result": "good"}]
+}
+```
+
+The three `POST`s answer 202 and return immediately: lode acts about a second later, so an upgrade,
+rollback or restart drops the HTTP connection shortly after. Progress is not reported — follow
+`status` through `supervisor.updated` events. A version that never serves (readiness) or exits
+inside lode's health grace is rolled back automatically.
+
 ## 5. Login flows
 
 Login is the only part of the contract that differs per platform, so it is modelled as a step
@@ -828,6 +873,7 @@ handled and resume with `?cursor=`. The bridge keeps at least 7 days of events.
 | `account.status` | Account. `error.code` distinguishes `logged_out_remotely`, `banned`, `session_expired`, `network` so a consumer knows whether to re-login or just wait. |
 | `account.login_step` | LoginStep |
 | `platform.event` | `{platform_type, chat_id?, user_id?, message_id?, raw}` |
+| `supervisor.updated` | SupervisorStatus (§4.14) — emitted when lode's state changes: a new version is advertised, an update starts, a rollback lands |
 
 ### 6.1 What becomes what
 

@@ -5,11 +5,14 @@ Companion to `api.md`. Status: draft v1, 2026-09-12.
 ## 1. Layout on disk
 
 ```
-<storage.data_dir>/           # default ./data, see api.md §2.2
-  chatbridge.db               # everything the API serves: accounts, chats, contacts, messages, events, media index
-  media/<aa>/<sha256>         # content-addressed bytes, <aa> = first two hex chars
-  media/tmp/                  # in-flight writes before rename
-  accounts/<account_id>/      # adapter-private session state (whatsmeow.db, telegram session.json, matrix session.json)
+<root>/                       # -root, CHATBRIDGE_ROOT_DIR, LODE_DIR, else the working directory; see api.md §2.2
+  chat-bridge.yaml            # optional config file
+  data/                       # storage.data_dir
+    db/chatbridge.db          # everything the API serves: accounts, chats, contacts, messages, events, media index
+    media/<aa>/<sha256>       # content-addressed bytes, <aa> = first two hex chars
+    accounts/<account_id>/    # adapter-private session state (whatsmeow.db, telegram session.json, matrix session.json + crypto.db, bridgev2.db)
+    logs/chat-bridge.log      # log.file, rotated by size to chat-bridge-<time>.log.gz
+    tmp/                      # in-flight media writes and adapter temp files (the process TMPDIR)
 ```
 
 - One SQLite file for the bridge, WAL mode, `busy_timeout=5000`, a single writer connection
@@ -19,7 +22,7 @@ Companion to `api.md`. Status: draft v1, 2026-09-12.
 - Adapter state is opaque to the bridge and lives in its own directory so `DELETE /accounts/{a}`
   is "delete rows where account_id = ? + rm -rf the directory". Adapters never write to `chatbridge.db`
   directly; they go through the store API (§5).
-- Backup is `sqlite3 chatbridge.db ".backup …"` plus `rsync media/`. Nothing else holds state.
+- Backup is `sqlite3 db/chatbridge.db ".backup …"` plus `rsync media/ accounts/`. `logs/` and `tmp/` hold no state.
 
 ## 2. Schema
 
@@ -341,7 +344,7 @@ ties deterministically.
 - Content-addressed by SHA-256. Two messages with the same photo share one file; `media` rows are
   the references. The bytes are removed when the last row referencing the hash is `purged` or
   deleted.
-- Write path: stream to `media/tmp/<uuid>`, hash while writing, fsync, rename to
+- Write path: stream to `tmp/<uuid>` (same filesystem as `media/`), hash while writing, fsync, rename to
   `media/<aa>/<sha>`. If the target exists, discard the temp file.
 - `GET /media/{id}` serves with `Content-Type` from the row, supports `Range`, sets `ETag` to the
   hash, and bumps `last_access` at most once per hour per row.

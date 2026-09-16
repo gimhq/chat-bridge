@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -21,6 +22,7 @@ import (
 	"gimhq/chat-bridge/internal/adapters/whatsapp"
 	"gimhq/chat-bridge/internal/config"
 	"gimhq/chat-bridge/internal/core"
+	"gimhq/chat-bridge/internal/logging"
 	"gimhq/chat-bridge/internal/media"
 	"gimhq/chat-bridge/internal/server"
 	"gimhq/chat-bridge/internal/store"
@@ -42,36 +44,43 @@ func main() {
 }
 
 func run() error {
-	configPath := flag.String("config", "", "config file (default: $CHATBRIDGE_CONFIG, then ./chat-bridge.yaml if present)")
+	configPath := flag.String("config", "", "config file (default: $CHATBRIDGE_CONFIG, then chat-bridge.yaml in the root directory if present)")
+	rootDir := flag.String("root", "", "root directory for chat-bridge.yaml and data/ (default: $CHATBRIDGE_ROOT_DIR, then $LODE_DIR, then the working directory)")
 	flag.Parse()
-	cfg, err := config.Load(*configPath)
+	cfg, err := config.Load(*configPath, *rootDir)
 	if err != nil {
 		return err
 	}
-	log := newLogger(cfg.Log.Level)
-	slog.SetDefault(log)
-	log.Info("starting chat-bridge", "version", version, "config", cfg.Source, "data_dir", cfg.Storage.DataDir)
-
-	if err := os.MkdirAll(cfg.Storage.DataDir, 0o750); err != nil {
-		return fmt.Errorf("data dir: %w", err)
+	for _, dir := range []string{cfg.Storage.DataDir, filepath.Dir(cfg.DBPath()), cfg.TempDir()} {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			return fmt.Errorf("data dir: %w", err)
+		}
 	}
+	// Libraries that create temp files (connector media, downloads) keep them inside the data dir.
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		_ = os.Setenv(key, cfg.TempDir())
+	}
+	log, closeLog := logging.New(logging.Options{Level: cfg.Log.Level, File: cfg.Log.File, MaxSizeMB: cfg.Log.MaxSizeMB, MaxFiles: cfg.Log.MaxFiles})
+	defer func() { _ = closeLog() }()
+	slog.SetDefault(log)
+	log.Info("starting chat-bridge", "version", version, "root_dir", cfg.RootDir, "config", cfg.Source, "data_dir", cfg.Storage.DataDir, "log_file", cfg.Log.File)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	st, err := store.Open(ctx, filepath.Join(cfg.Storage.DataDir, "chatbridge.db"))
+	st, err := store.Open(ctx, cfg.DBPath())
 	if err != nil {
 		return err
 	}
 	defer func() { _ = st.Close() }()
 
-	blobs, err := media.Open(filepath.Join(cfg.Storage.DataDir, "media"))
+	blobs, err := media.Open(cfg.MediaDir(), cfg.TempDir())
 	if err != nil {
 		return err
 	}
 
 	c := core.New(core.Options{
-		Store: st, Blobs: blobs, DataDir: cfg.Storage.DataDir, Logger: log,
+		Store: st, Blobs: blobs, DataDir: cfg.Storage.DataDir, Version: version, Logger: log,
 		Media:           core.MediaPolicy{AutoDownload: cfg.Media.AutoDownload, MaxBytes: cfg.Media.AutoDownloadMaxMB << 20},
 		EventRetention:  time.Duration(cfg.Events.RetentionDays) * 24 * time.Hour,
 		PressTimeout:    time.Duration(cfg.Events.PressTimeoutS) * time.Second,
@@ -104,13 +113,19 @@ func run() error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	ln, err := net.Listen("tcp", cfg.Server.Addr)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
 	errCh := make(chan error, 1)
 	go func() {
-		log.Info("http listening", "addr", cfg.Server.Addr)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Info("http listening", "addr", ln.Addr().String())
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 	}()
+	// Under lode with readiness = "state" this commits the version; a no-op otherwise.
+	c.SupervisorReady()
 
 	select {
 	case err := <-errCh:
@@ -121,12 +136,4 @@ func run() error {
 		defer cancel()
 		return srv.Shutdown(shutdownCtx)
 	}
-}
-
-func newLogger(level string) *slog.Logger {
-	var lvl slog.Level
-	if err := lvl.UnmarshalText([]byte(level)); err != nil {
-		lvl = slog.LevelInfo
-	}
-	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: lvl}))
 }

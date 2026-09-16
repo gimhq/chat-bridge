@@ -16,6 +16,7 @@ import type {
   RequestState,
   ResolvedChat,
   SendRequest,
+  SupervisorStatus,
   Token,
   TokenScope,
   Webhook,
@@ -44,6 +45,7 @@ export const qk = {
   contactMessages: (a: string, u: string) => ['contact-messages', a, u] as const,
   requests: (a: string) => ['requests', a] as const,
   webhooks: ['webhooks'] as const,
+  supervisor: ['supervisor'] as const,
   tokens: ['tokens'] as const,
   persons: ['persons'] as const,
   person: (p: string) => ['person', p] as const,
@@ -55,6 +57,30 @@ export const qk = {
 
 export function useStatus() {
   return useQuery({ queryKey: qk.status, queryFn: () => api<BridgeStatus>('/status'), refetchInterval: 30_000 })
+}
+
+export function useSupervisor() {
+  return useQuery({ queryKey: qk.supervisor, queryFn: () => api<SupervisorStatus>('/supervisor'), refetchInterval: 30_000 })
+}
+
+/** Upgrade, roll back and restart run in lode; each answers 202 and the bridge restarts shortly after. */
+export function useSupervisorActions() {
+  const qc = useQueryClient()
+  const refresh = () => qc.invalidateQueries({ queryKey: qk.supervisor })
+  return {
+    upgrade: useMutation({
+      mutationFn: (version?: string) => api<SupervisorStatus>('/supervisor/upgrade', { method: 'POST', body: version ? { version } : {} }),
+      onSuccess: refresh,
+    }),
+    rollback: useMutation({
+      mutationFn: (version?: string) => api<SupervisorStatus>('/supervisor/rollback', { method: 'POST', body: version ? { version } : {} }),
+      onSuccess: refresh,
+    }),
+    restart: useMutation({
+      mutationFn: () => api<SupervisorStatus>('/supervisor/restart', { method: 'POST', body: {} }),
+      onSuccess: refresh,
+    }),
+  }
 }
 
 export function usePlatforms() {
@@ -416,6 +442,8 @@ export function invalidationsFor(e: ApiEvent): (readonly unknown[])[] {
       return [qk.contacts(a)]
     case 'account.status':
       return [qk.accounts, qk.account(a), qk.status]
+    case 'supervisor.updated':
+      return [qk.supervisor]
     case 'person.updated':
       return [qk.persons, qk.person(d.id ?? ''), qk.personMessages(d.id ?? ''), qk.suggestions]
     case 'request.new':

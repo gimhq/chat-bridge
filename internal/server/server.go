@@ -86,6 +86,11 @@ func New(opts Options) http.Handler {
 		r.Patch("/tokens/{token}", adminOnly(h.patchToken))
 		r.Delete("/tokens/{token}", adminOnly(h.deleteToken))
 
+		r.Get("/supervisor", adminOnly(h.supervisor))
+		r.Post("/supervisor/upgrade", adminOnly(h.supervisorUpgrade))
+		r.Post("/supervisor/rollback", adminOnly(h.supervisorRollback))
+		r.Post("/supervisor/restart", adminOnly(h.supervisorRestart))
+
 		r.Get("/persons", h.listPersons)
 		r.Post("/persons", adminOnly(h.createPerson))
 		r.Get("/persons/suggest", adminOnly(h.suggestPersons))

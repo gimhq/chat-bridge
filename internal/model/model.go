@@ -411,6 +411,7 @@ const (
 	EvRequestNew      = "request.new"
 	EvRequestUpdated  = "request.updated"
 	EvPersonUpdated   = "person.updated"
+	EvSupervisorState = "supervisor.updated"
 )
 
 // Event is the envelope on /events and webhooks.
@@ -608,4 +609,29 @@ type TokenContact struct {
 type TokenChat struct {
 	AccountID string `json:"account_id"`
 	ChatID    string `json:"chat_id"`
+}
+
+// SupervisorRelease is one entry of the supervisor's rollout history.
+type SupervisorRelease struct {
+	Version string `json:"version"`
+	At      string `json:"at,omitempty"`
+	Result  string `json:"result,omitempty"` // good | bad
+}
+
+// SupervisorStatus is what the lode supervisor reports about this deployment (api.md §4.14).
+// Supervised is false when the bridge runs on its own; the rest is then empty.
+type SupervisorStatus struct {
+	Supervised bool                `json:"supervised"`
+	Version    string              `json:"version"`
+	Status     string              `json:"status,omitempty"`
+	Current    string              `json:"current,omitempty"`
+	LastGood   string              `json:"last_good,omitempty"`
+	Available  string              `json:"available,omitempty"`
+	HasUpdate  bool                `json:"has_update"`
+	Target     string              `json:"target,omitempty"`
+	Channel    string              `json:"channel,omitempty"`
+	Hold       bool                `json:"hold"`
+	LastCheck  string              `json:"last_check,omitempty"`
+	LastError  string              `json:"last_error,omitempty"`
+	History    []SupervisorRelease `json:"history"`
 }

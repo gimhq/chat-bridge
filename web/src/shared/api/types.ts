@@ -324,3 +324,26 @@ export interface Token {
   last_used_at: string | null
   token?: string
 }
+
+export interface SupervisorRelease {
+  version: string
+  at?: string
+  result?: string
+}
+
+/** What the lode supervisor reports about this deployment (api.md §4.14). */
+export interface SupervisorStatus {
+  supervised: boolean
+  version: string
+  status?: string
+  current?: string
+  last_good?: string
+  available?: string
+  has_update: boolean
+  target?: string
+  channel?: string
+  hold: boolean
+  last_check?: string
+  last_error?: string
+  history: SupervisorRelease[]
+}

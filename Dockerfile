@@ -56,9 +56,9 @@ RUN apk add --no-cache ca-certificates tzdata libstdc++ zlib \
     && addgroup -g 65532 nonroot && adduser -D -u 65532 -G nonroot nonroot
 COPY --from=compile /out/chat-bridge /chat-bridge
 # Pre-create the data directory owned by the nonroot user so named volumes inherit it.
-COPY --from=compile --chown=nonroot:nonroot /empty /data
-ENV CHATBRIDGE_SERVER_ADDR=:8080 CHATBRIDGE_STORAGE_DATA_DIR=/data
+COPY --from=compile --chown=nonroot:nonroot /empty /srv/chat-bridge
+ENV CHATBRIDGE_SERVER_ADDR=:8080 CHATBRIDGE_ROOT_DIR=/srv/chat-bridge
 EXPOSE 8080
-VOLUME ["/data"]
+VOLUME ["/srv/chat-bridge"]
 USER nonroot
 ENTRYPOINT ["/chat-bridge"]

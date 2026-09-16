@@ -108,6 +108,8 @@ type Options struct {
 	Blobs   *media.Blobs
 	DataDir string
 	Logger  *slog.Logger
+	// Version is the running binary's version, reported by Status and the supervisor.
+	Version string
 	Media   MediaPolicy
 	// EventRetention bounds the event log; zero means 7 days.
 	EventRetention time.Duration
@@ -123,6 +125,7 @@ type Core struct {
 	st            *store.Store
 	blobs         *media.Blobs
 	dataDir       string
+	version       string
 	log           *slog.Logger
 	policy        MediaPolicy
 	retain        time.Duration
@@ -135,8 +138,11 @@ type Core struct {
 
 	mu     sync.Mutex
 	logins map[string]*loginState
-	stopCh chan struct{}
-	wg     sync.WaitGroup
+	// supLast is the last supervisor state emitted, so a request and the watcher do not duplicate.
+	supMu   sync.Mutex
+	supLast string
+	stopCh  chan struct{}
+	wg      sync.WaitGroup
 }
 
 // New builds a Core; call Register for each adapter, then Start.
@@ -148,7 +154,7 @@ func New(opts Options) *Core {
 		opts.PressTimeout = 10 * time.Second
 	}
 	return &Core{
-		st: opts.Store, blobs: opts.Blobs, dataDir: opts.DataDir, log: opts.Logger, policy: opts.Media, retain: opts.EventRetention,
+		st: opts.Store, blobs: opts.Blobs, dataDir: opts.DataDir, version: opts.Version, log: opts.Logger, policy: opts.Media, retain: opts.EventRetention,
 		autoLinkPhone: opts.AutoLinkByPhone,
 		adapters:      map[string]adapter.Adapter{}, bus: newBus(), httpc: &http.Client{Timeout: 10 * time.Second},
 		logins: map[string]*loginState{}, stopCh: make(chan struct{}),
@@ -240,9 +246,10 @@ func (c *Core) Start(ctx context.Context) error {
 			_ = c.st.SetAccountStatus(ctx, row.ID, model.StatusError, "", nil, &model.Error{Code: "adapter_offline", Message: AsError(err).Message})
 		}
 	}
-	c.wg.Add(2)
+	c.wg.Add(3)
 	go c.webhookLoop()
 	go c.gcLoop()
+	go c.watchSupervisor()
 	return nil
 }
 

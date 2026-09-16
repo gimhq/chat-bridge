@@ -36,6 +36,7 @@ import (
 	"gimhq/chat-bridge/internal/adapter"
 	"gimhq/chat-bridge/internal/adapters/base"
 	"gimhq/chat-bridge/internal/adapters/matrixcontent"
+	"gimhq/chat-bridge/internal/logging"
 	"gimhq/chat-bridge/internal/model"
 )
 
@@ -629,7 +630,7 @@ func (acc *account) start(ctx context.Context) error {
 		_ = raw.Close()
 		return err
 	}
-	zl := zerolog.New(os.Stderr).Level(zerolog.WarnLevel).With().Str("adapter", acc.host.platform).Str("account", acc.id).Logger()
+	zl := zerolog.New(logging.ZerologWriter(acc.host.log)).Level(zerolog.WarnLevel).With().Str("account", acc.id).Logger()
 	cfg := &bridgeconfig.BridgeConfig{
 		CommandPrefix:         "!" + serverName,
 		PrivateChatPortalMeta: true,
