@@ -19,7 +19,7 @@ require (
 	go.mau.fi/mautrix-signal v0.2611.0
 	go.mau.fi/mautrix-telegram v0.2611.0
 	go.mau.fi/util v0.11.1
-	go.mau.fi/whatsmeow v0.0.0-20261116172437-19d61352436f
+	go.mau.fi/whatsmeow v0.0.0-20261127144454-3fe87b230cba
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
 	maunium.net/go/mautrix v0.33.0
