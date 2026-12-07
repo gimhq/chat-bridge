@@ -21,6 +21,8 @@ linters:
     - errorlint
   exclusions:
     generated: lax
+    paths:
+      - internal/lode/lode\.go$ # verbatim copy of the upstream SDK
     rules:
       - path: _test\.go # relax security and error-check noise in tests only
         linters: [gosec, errcheck]
