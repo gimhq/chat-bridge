@@ -5,11 +5,11 @@ go 1.27.0
 toolchain go1.27.1
 
 require (
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-playground/validator/v10 v10.30.6
 	github.com/google/uuid v1.6.0
-	github.com/gotd/td v0.166.1
+	github.com/gotd/td v0.179.0
 	github.com/knadh/koanf/parsers/yaml v1.1.1
 	github.com/knadh/koanf/providers/confmap v1.0.1
 	github.com/knadh/koanf/providers/env/v2 v2.0.2
@@ -19,12 +19,12 @@ require (
 	go.mau.fi/mautrix-signal v0.2611.0
 	go.mau.fi/mautrix-telegram v0.2611.0
 	go.mau.fi/util v0.11.1
-	go.mau.fi/whatsmeow v0.0.0-20261127144454-3fe87b230cba
+	go.mau.fi/whatsmeow v0.0.0-20261202155347-f9f3b1a41006
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1
 	gopkg.in/yaml.v3 v3.0.1
 	maunium.net/go/mautrix v0.33.0
-	modernc.org/sqlite v1.63.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
