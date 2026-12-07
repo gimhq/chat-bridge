@@ -36,8 +36,11 @@ func TestStdoutAndRotatedFile(t *testing.T) {
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
+		// lumberjack compresses in the background, also after Close; wait until no plain backup is
+		// left so it does not race the temp dir cleanup.
+		plain, _ := filepath.Glob(filepath.Join(dir, "logs", "chat-bridge-*.log"))
 		backups, _ := filepath.Glob(filepath.Join(dir, "logs", "chat-bridge-*.log.gz"))
-		if len(backups) >= 1 && len(backups) <= 2 {
+		if len(plain) == 0 && len(backups) >= 1 && len(backups) <= 2 {
 			break
 		}
 		if time.Now().After(deadline) {
